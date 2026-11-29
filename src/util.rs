@@ -2,7 +2,7 @@ use std::{collections::HashMap, path::Path, sync::Arc};
 
 use aws_sdk_s3::{
     error::SdkError,
-    operation::head_object::HeadObjectError,
+    operation::{get_object::GetObjectError, head_object::HeadObjectError},
     primitives::{ByteStream, SdkBody},
 };
 use backend::S3Backend;
@@ -89,8 +89,19 @@ impl S3Util {
         &self,
         key: String,
     ) -> Result<T, ServerError> {
-        serde_json::from_slice(&self.get_bytes(key).await?)
-            .map_err(|e| S3ItemParsingError::with_debug("failed to deserialize object", &e))
+        deserialize(&self.get_bytes(key).await?)
+    }
+
+    /// `None` when no object has this key: for objects that may be absent,
+    /// where a missing key is not a failure.
+    pub async fn get_serializable_if_exists<T: for<'de> serde::Deserialize<'de>>(
+        &self,
+        key: String,
+    ) -> Result<Option<T>, ServerError> {
+        self.get_bytes_if_exists(key)
+            .await?
+            .map(|bytes| deserialize(&bytes))
+            .transpose()
     }
 
     pub async fn get_string(&self, key: String) -> Result<String, ServerError> {
@@ -99,18 +110,26 @@ impl S3Util {
     }
 
     pub async fn get_bytes(&self, key: String) -> Result<Vec<u8>, ServerError> {
-        let output = self
-            .backend
-            .get_object(self.bucket.clone(), key)
-            .await
-            .map_err(|_| S3NotFound::new())?;
+        self.get_bytes_if_exists(key)
+            .await?
+            .ok_or_else(|| S3NotFound::new())
+    }
+
+    async fn get_bytes_if_exists(&self, key: String) -> Result<Option<Vec<u8>>, ServerError> {
+        let output = match self.backend.get_object(self.bucket.clone(), key).await {
+            Ok(output) => output,
+            Err(SdkError::ServiceError(e)) if matches!(e.err(), GetObjectError::NoSuchKey(_)) => {
+                return Ok(None);
+            }
+            Err(e) => return Err(S3CalloutError::with_debug("failed to get object", &e)),
+        };
         let bytes = output
             .body
             .collect()
             .await
             .map_err(|e| S3CalloutError::with_debug("failed to read object body", &e))?
             .into_bytes();
-        Ok(bytes.to_vec())
+        Ok(Some(bytes.to_vec()))
     }
 
     pub async fn upload_file(
@@ -259,4 +278,12 @@ impl S3Util {
             .await
             .map_err(|e| S3CalloutError::with_debug("failed to list keys", &e))
     }
+}
+
+// Helpers.
+// ----------------------------------------------------------------------------
+
+fn deserialize<T: for<'de> serde::Deserialize<'de>>(bytes: &[u8]) -> Result<T, ServerError> {
+    serde_json::from_slice(bytes)
+        .map_err(|e| S3ItemParsingError::with_debug("failed to deserialize object", &e))
 }
