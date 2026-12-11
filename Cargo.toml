@@ -9,6 +9,7 @@ repository = "https://github.com/fractic-io/rust-aws-s3"
 readme = "README.md"
 keywords = ["aws", "s3", "storage"]
 categories = ["api-bindings"]
+exclude = ["/AGENTS.md", "/CLAUDE.md", "/_"]
 
 [dependencies]
 async-trait = "^0.1.80"
