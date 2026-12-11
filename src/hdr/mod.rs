@@ -8,7 +8,7 @@ pub use crate::util::{S3KeyGenerator, S3Util};
 pub use crate::context::*;
 
 // The seam between the util and the AWS SDK, which a test swaps.
-pub use crate::util::backend::S3Backend;
+pub use crate::util::backend::{CtxHasS3Backend, S3Backend};
 
 // Errors.
 pub use crate::errors::{S3CalloutError, S3InvalidOperation, S3ItemParsingError, S3NotFound};
